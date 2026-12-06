@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Inference Dynamics Explorer</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<style>
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#f0f2f5;color:#222}
+  header{background:#1a1a2e;color:#fff;padding:.8rem 1.5rem;display:flex;align-items:center;gap:2rem;flex-wrap:wrap}
+  header h1{margin:0;font-size:1.1rem;letter-spacing:.5px}
+  .ctrls{display:flex;gap:1.2rem;align-items:flex-end;flex-wrap:wrap}
+  .cg{display:flex;flex-direction:column;gap:2px}
+  .cg label{font-size:.7rem;color:#aaa;text-transform:uppercase;letter-spacing:.5px}
+  select{padding:.3rem .5rem;border-radius:5px;border:1px solid #555;background:#2d2d44;color:#fff;font-size:.88rem;cursor:pointer}
+  select:focus{outline:none;border-color:#4d8ef7}
+  .tabs{background:#fff;border-bottom:1px solid #ddd;padding:0 1.5rem;display:flex;overflow-x:auto}
+  .tab{padding:.7rem 1.1rem;cursor:pointer;border:none;background:none;border-bottom:3px solid transparent;color:#666;font-size:.9rem;white-space:nowrap}
+  .tab:hover{color:#333;background:#f8f8f8}
+  .tab.on{border-bottom-color:#4d8ef7;color:#4d8ef7;font-weight:600}
+  .content{padding:1.2rem 1.5rem}
+  .card{background:#fff;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:.5rem}
+  .plot-cols{display:flex;gap:1rem;overflow-x:auto;align-items:flex-start}
+  .plot-col{flex:1;min-width:320px}
+  .col-title{font-weight:600;font-size:.85rem;text-align:center;padding:.35rem .2rem .1rem;color:#333;letter-spacing:.2px}
+  .plot-col-fig{min-height:500px}
+  .empty{text-align:center;padding:3rem;color:#999}
+  .pdtoggle{font-size:.75rem;padding:.18rem .55rem;border:1px solid #ccc;border-radius:4px;background:#f5f5f5;cursor:pointer;margin:.3rem 0 0 .3rem;display:inline-block}
+  .pdtoggle.on{background:#e8f0fe;border-color:#4d8ef7;color:#1a56db}
+  .model-pills{display:flex;gap:.4rem;flex-wrap:wrap;max-width:640px}
+  .mpill{padding:.28rem .72rem;border-radius:999px;border:1.5px solid #555;background:transparent;color:#bbb;font-size:.82rem;cursor:pointer;transition:background .12s,border-color .12s,color .12s;white-space:nowrap;user-select:none;-webkit-user-select:none}
+  .mpill:hover{border-color:#4d8ef7;color:#fff}
+  .mpill.on{background:#4d8ef7;border-color:#4d8ef7;color:#fff;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>Mech Interp Explorer</h1>
+  <div class="ctrls">
+    <div class="cg"><label>Benchmark</label>
+      <select id="bsel"><option value="All">All</option><option value="PMLBmini">PMLBmini</option><option value="TabArena">TabArena</option></select></div>
+    <div class="cg"><label>Models</label>
+      <div id="msel" class="model-pills"></div></div>
+  </div>
+</header>
+<div class="tabs" id="tabbar"></div>
+<div class="content"><div class="plot-cols" id="plot-cols"></div></div>
+
+<script>
+const MOPTS={"PMLBmini": ["limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5"], "TabArena": ["limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5"], "All": ["limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5"]};
+const CACHE={};
+let curKey=null,curTab=null;
+
+document.getElementById('bsel').addEventListener('change',onBench);
+
+function _avgNum(arrays){
+  if(!arrays.length)return[];
+  const len=arrays.reduce((mx,a)=>Math.max(mx,a.length),0);
+  return Array.from({length:len},(_,i)=>{
+    const vs=arrays.map(a=>a[i]).filter(v=>v!=null&&typeof v==='number'&&!isNaN(v));
+    return vs.length?vs.reduce((a,b)=>a+b,0)/vs.length:null;
+  });
+}
+function _avgFig(figDicts){
+  const valid=figDicts.filter(Boolean);
+  if(!valid.length)return null;
+  if(valid.length===1)return valid[0];
+  try{
+    const out=JSON.parse(JSON.stringify(valid[0]));
+    // Build name→trace maps for the other benchmarks (for name-based matching).
+    const nameMaps=valid.slice(1).map(f=>{
+      const m={};
+      (f.data||[]).forEach(tr=>{if(tr.name)m[tr.name]=tr;});
+      return m;
+    });
+    // Average only y-based traces; skip heatmaps (z averaging produces NaN artefacts).
+    // Named traces (bold mean lines) are matched by name across benchmarks so that
+    // different dataset counts between benchmarks don't misalign trace indices.
+    // Unnamed traces (thin per-dataset lines) are left as-is from valid[0].
+    (out.data||[]).forEach((tr,i)=>{
+      if(tr.type==='heatmap')return;  // keep valid[0] z as-is
+      if(!tr.name)return;             // thin/unnamed traces: keep valid[0] values
+      if(tr.y){
+        const others=nameMaps.map(m=>m[tr.name]).filter(Boolean);
+        const ys=[tr.y,...others.map(t=>t.y)].filter(Array.isArray);
+        if(ys.length>1)tr.y=_avgNum(ys);
+      }
+    });
+    // Strip scaleanchor/matches to avoid Plotly axis-loop warnings in multi-col layout
+    const layout=out.layout||{};
+    Object.keys(layout).forEach(k=>{
+      if(k.startsWith('xaxis')||k.startsWith('yaxis')){
+        delete layout[k].scaleanchor;
+        delete layout[k].matches;
+      }
+    });
+    const t=layout.title&&layout.title.text;
+    if(t)layout.title.text=t.replace(/·[^·]*$/,'· All');
+    return out;
+  }catch(e){console.error('_avgFig error',e);return valid[0];}
+}
+async function getFig(b,m){
+  const k=b+'|'+m;
+  if(k in CACHE)return CACHE[k];
+  try{
+    if(b==='All'){
+      const realBenches=Object.keys(MOPTS).filter(x=>x!=='All');
+      const perBench=await Promise.all(realBenches.map(rb=>getFig(rb,m)));
+      const valid=perBench.filter(Boolean);
+      if(!valid.length){CACHE[k]=null;return null;}
+      const tabs=[...new Set(valid.flatMap(f=>Object.keys(f)))];
+      const result={};
+      tabs.forEach(tab=>{
+        const figs=valid.map(f=>f[tab]).filter(Boolean);
+        if(figs.length)result[tab]=_avgFig(figs);
+      });
+      CACHE[k]=Object.keys(result).length?result:null;
+    }else{
+      const r=await fetch('./data/'+encodeURIComponent(b)+'/'+encodeURIComponent(m)+'.json');
+      CACHE[k]=r.ok?await r.json():null;
+    }
+  }catch(e){console.error('getFig error',b,m,e);CACHE[k]=null;}
+  return CACHE[k];
+}
+function getModels(){
+  return Array.from(document.querySelectorAll('#msel .mpill.on')).map(el=>el.dataset.model);
+}
+function renderPills(b,keepSelected){
+  const container=document.getElementById('msel');
+  const prev=keepSelected?new Set(getModels()):new Set();
+  container.innerHTML='';
+  (MOPTS[b]||[]).forEach((m,i)=>{
+    const btn=document.createElement('button');
+    btn.className='mpill'+((prev.size?prev.has(m):i===0)?' on':'');
+    btn.dataset.model=m;
+    btn.textContent=m;
+    btn.addEventListener('click',()=>{btn.classList.toggle('on');draw();});
+    container.appendChild(btn);
+  });
+}
+function onBench(){
+  renderPills(document.getElementById('bsel').value,true);
+  draw();
+}
+async function draw(){
+  const b=document.getElementById('bsel').value;
+  const ms=getModels();
+  const bar=document.getElementById('tabbar');
+  const cols=document.getElementById('plot-cols');
+  if(!ms.length){
+    bar.innerHTML='';
+    cols.innerHTML='<div class="empty">Select a model.</div>';
+    return;
+  }
+  cols.innerHTML='<div class="empty">Loading…</div>';
+  let combos;
+  try{combos=await Promise.all(ms.map(m=>getFig(b,m)));}
+  catch(e){
+    cols.innerHTML='<div class="empty">Error loading data: '+e.message+'</div>';
+    console.error('draw error',e);return;
+  }
+  const allTabs=[...new Set((combos||[]).filter(Boolean).flatMap(c=>Object.keys(c)))];
+  if(!allTabs.length){
+    bar.innerHTML='';
+    cols.innerHTML='<div class="empty">No data for this combination.</div>';
+    return;
+  }
+  curKey=b+'|'+ms.join(',');
+  if(!allTabs.includes(curTab))curTab=allTabs[0];
+  bar.innerHTML=allTabs.map(t=>`<button class="tab${t===curTab?' on':''}" onclick="setTab(this,'${CSS.escape(t)}')">${t}</button>`).join('');
+  showCols(b,ms,combos,curTab);
+}
+function setTab(el,t){
+  curTab=t;
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b===el));
+  const b=document.getElementById('bsel').value;
+  Promise.all(getModels().map(m=>getFig(b,m))).then(combos=>showCols(b,getModels(),combos,t));
+}
+function showCols(b,ms,combos,tab){
+  const cols=document.getElementById('plot-cols');
+  cols.querySelectorAll('.plot-col-fig').forEach(el=>Plotly.purge(el));
+  cols.innerHTML='';
+  // Collect deferred renders — build ALL columns first so flex widths are
+  // final before Plotly measures them (fixes first-column overflow when ≥2 models).
+  const renders=[];
+  ms.forEach((m,i)=>{
+    const combo=combos[i];
+    const colEl=document.createElement('div');
+    colEl.className='plot-col';
+    if(ms.length>1){
+      const title=document.createElement('div');
+      title.className='col-title';
+      title.textContent=m;
+      colEl.appendChild(title);
+    }
+    const card=document.createElement('div');
+    card.className='card';
+    const plotEl=document.createElement('div');
+    plotEl.className='plot-col-fig';
+    card.appendChild(plotEl);
+    colEl.appendChild(card);
+    cols.appendChild(colEl);
+    if(combo&&combo[tab]){
+      const f=combo[tab];
+      // Extract thin-line indices from updatemenus and handle toggle ourselves
+      // (Plotly's built-in updatemenus can mis-target when multiple charts coexist)
+      let thinIdx=null;
+      const {updatemenus:_um,...layout}=f.layout||{};
+      if(_um){
+        for(const menu of _um){
+          const offBtn=(menu.buttons||[]).find(b=>b.label&&b.label.includes('off'));
+          if(offBtn&&offBtn.args&&offBtn.args[1]){thinIdx=offBtn.args[1];break;}
+        }
+      }
+      if(thinIdx){
+        const tog=document.createElement('button');
+        tog.className='pdtoggle';
+        tog.textContent='Per dataset: off';
+        let on=false;
+        tog.addEventListener('click',()=>{
+          on=!on;
+          Plotly.restyle(plotEl,{visible:on},thinIdx);
+          tog.textContent='Per dataset: '+(on?'on':'off');
+          tog.classList.toggle('on',on);
+        });
+        card.appendChild(tog);
+      }
+      plotEl.style.display=(layout.autosize===false)?'flex':'block';
+      plotEl.style.justifyContent='center';
+      renders.push({plotEl,f,layout,thinIdx});
+    }else{
+      plotEl.innerHTML='<div class="empty">No data</div>';
+    }
+  });
+  // All columns are in the DOM — now render charts so Plotly sees correct widths.
+  requestAnimationFrame(()=>{
+    renders.forEach(({plotEl,f,layout,thinIdx})=>{
+      Plotly.newPlot(plotEl,f.data,layout,{responsive:true})
+        .then(()=>{
+          if(thinIdx)Plotly.restyle(plotEl,{visible:false},thinIdx);
+          if(f.frames&&f.frames.length)Plotly.addFrames(plotEl,f.frames);
+        });
+    });
+  });
+}
+renderPills(document.getElementById('bsel').value,false);
+if(location.protocol==='file:'){
+  document.getElementById('plot-cols').innerHTML=
+    '<div class="empty" style="font-size:.9rem;line-height:1.9">'
+    +'<b>Local preview requires a web server</b> (browsers block fetch on file://)<br>'
+    +'Run from the repo root:<br>'
+    +'<code style="background:#222;color:#eee;padding:.2rem .6rem;border-radius:4px">'
+    +'python -m http.server 8000 --directory docs</code><br>'
+    +'then open <a href="http://localhost:8000" style="color:#4d8ef7">http://localhost:8000</a></div>';
+}else{
+  draw();
+}
+</script>
+</body>
+</html>
