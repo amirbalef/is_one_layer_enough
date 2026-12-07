@@ -48,7 +48,25 @@
 <div class="content"><div class="plot-cols" id="plot-cols"></div></div>
 
 <script>
-const MOPTS={"PMLBmini": ["kumo_large", "kumo_small", "limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5", "tabpfn_v3", "tabpfn_v3_5"], "TabArena": ["kumo_large", "kumo_small", "limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5", "tabpfn_v3", "tabpfn_v3_5"], "All": ["kumo_large", "kumo_small", "limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5", "tabpfn_v3", "tabpfn_v3_5"]};
+const MOPTS={"PMLBmini": ["kumo_large", "kumo_medium", "kumo_small", "limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5", "tabpfn_v3", "tabpfn_v3_5"], "TabArena": ["kumo_large", "kumo_medium", "kumo_small", "limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5", "tabpfn_v3", "tabpfn_v3_5"], "All": ["kumo_large", "kumo_medium", "kumo_small", "limix_16m", "limix_2m", "tabicl", "tabicl_v2", "tabpfn_v1", "tabpfn_v2", "tabpfn_v2_5", "tabpfn_v3", "tabpfn_v3_5"]};
+const MODEL_NAMES={
+  'kumo_small':    'Kumo Small',
+  'kumo_medium':   'Kumo Medium',
+  'kumo_large':    'Kumo Large',
+  'tabicl':        'TabICL v1',
+  'tabicl_v1':     'TabICL v1',
+  'tabicl_v2':     'TabICL v2',
+  'tabpfn_v1':     'TabPFN v1',
+  'tabpfn_v2':     'TabPFN v2',
+  'tabpfn_v2_5':   'TabPFN 2.5',
+  'tabpfn_v3':     'TabPFN 3',
+  'tabpfn_v3_5':   'TabPFN 3.5',
+  'limix_2m':      'LimiX 2M',
+  'limix_16m':     'LimiX 16M',
+  'seldon':        'Seldon',
+  'causilo_1_5':   'CausiLo 1.5',
+};
+function _mname(m){return MODEL_NAMES[m]||m;}
 const CACHE={};
 let curKey=null,curTab=null;
 
@@ -134,7 +152,7 @@ function renderPills(b,keepSelected){
     const btn=document.createElement('button');
     btn.className='mpill'+((prev.size?prev.has(m):i===0)?' on':'');
     btn.dataset.model=m;
-    btn.textContent=m;
+    btn.textContent=_mname(m);
     btn.addEventListener('click',()=>{btn.classList.toggle('on');draw();});
     container.appendChild(btn);
   });
@@ -191,7 +209,7 @@ function showCols(b,ms,combos,tab){
     if(ms.length>1){
       const title=document.createElement('div');
       title.className='col-title';
-      title.textContent=m;
+      title.textContent=_mname(m);
       colEl.appendChild(title);
     }
     const card=document.createElement('div');
@@ -236,7 +254,17 @@ function showCols(b,ms,combos,tab){
   // All columns are in the DOM — now render charts so Plotly sees correct widths.
   requestAnimationFrame(()=>{
     renders.forEach(({plotEl,f,layout,thinIdx})=>{
-      Plotly.newPlot(plotEl,f.data,layout,{responsive:true})
+      let finalLayout=layout;
+      if(finalLayout.autosize===false&&finalLayout.width){
+        const availW=plotEl.closest('.plot-col').offsetWidth-16;
+        if(availW>0&&finalLayout.width>availW){
+          const scale=availW/finalLayout.width;
+          finalLayout={...finalLayout,
+            width:Math.floor(finalLayout.width*scale),
+            height:Math.floor(finalLayout.height*scale)};
+        }
+      }
+      Plotly.newPlot(plotEl,f.data,finalLayout,{responsive:true})
         .then(()=>{
           if(thinIdx)Plotly.restyle(plotEl,{visible:false},thinIdx);
           if(f.frames&&f.frames.length)Plotly.addFrames(plotEl,f.frames);
